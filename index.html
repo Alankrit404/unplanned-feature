@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>FileGate Client — Browse &amp; Send Files</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div>
+      <h1>FileGate Client</h1>
+      <p>Browse the remote folder and send files or folders to it.</p>
+    </div>
+    <span id="connPill" class="pill pill-off" aria-live="polite">Not connected</span>
+  </header>
+
+  <!-- ============ 1. Connection: URL + token ============ -->
+  <section class="card" aria-labelledby="connHeading">
+    <h2 id="connHeading">1 · Connect to the server</h2>
+    <form id="connectForm" class="conn-grid">
+      <div class="field grow">
+        <label for="urlInput">Server URL</label>
+        <input id="urlInput" type="url" required spellcheck="false"
+               placeholder="https://grew-vacancies-lincoln-dictionary.trycloudflare.com"
+               autocomplete="off" />
+        <small>A trailing slash is fine. Pasting the full base URL (…/&lt;token&gt;) also works.</small>
+      </div>
+      <div class="field grow">
+        <label for="tokenInput">Token</label>
+        <input id="tokenInput" type="password" required spellcheck="false"
+               placeholder="fg_…" autocomplete="off" />
+        <small>
+          <label class="inline"><input id="showToken" type="checkbox" /> Show token</label>
+          &nbsp;·&nbsp;
+          <label class="inline"><input id="remember" type="checkbox" /> Remember on this device</label>
+        </small>
+      </div>
+      <div class="field actions">
+        <button id="connectBtn" type="submit" class="primary">Connect</button>
+        <button id="disconnectBtn" type="button" disabled>Disconnect</button>
+      </div>
+    </form>
+    <p id="connStatus" class="status" role="status" aria-live="polite"></p>
+  </section>
+
+  <main class="layout">
+    <!-- ============ 2. Remote files ============ -->
+    <section class="card" aria-labelledby="filesHeading">
+      <div class="card-head">
+        <h2 id="filesHeading">2 · Files on the server</h2>
+        <div class="row">
+          <button id="refreshBtn" type="button" disabled>↻ Refresh</button>
+          <button id="downloadCurrentBtn" type="button" disabled>⤓ Folder (.zip)</button>
+          <button id="newFolderBtn" type="button" disabled>＋ New folder</button>
+        </div>
+      </div>
+
+      <nav id="breadcrumbs" class="breadcrumbs" aria-label="Current folder">—</nav>
+      <p id="folderTotal" class="muted" aria-live="polite"></p>
+
+      <div class="field">
+        <label for="filterInput">Filter this folder</label>
+        <input id="filterInput" type="search" placeholder="Type to filter by name… (does not leave the page)" />
+      </div>
+
+      <div class="table-wrap">
+        <table id="fileTable">
+          <thead>
+            <tr><th>Name</th><th>Size</th><th>Modified</th><th class="actions-col">Actions</th></tr>
+          </thead>
+          <tbody id="fileRows">
+            <tr><td colspan="4" class="muted">Connect first — the remote files will appear here.</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div id="zipBox" class="zip-box" hidden>
+        <div class="q-head">
+          <span id="zipStatus" role="status" aria-live="polite">Preparing zip…</span>
+          <button id="zipCancelBtn" type="button" class="icon-btn danger">Cancel</button>
+        </div>
+        <progress id="zipProgress" max="100" value="0" aria-label="Folder zip progress"></progress>
+      </div>
+
+      <details id="treeBox">
+        <summary>All files (recursive tree)</summary>
+        <div id="tree" class="tree muted">Not loaded yet.</div>
+      </details>
+    </section>
+
+    <!-- ============ 3. Send files / folders ============ -->
+    <section class="card" aria-labelledby="sendHeading">
+      <h2 id="sendHeading">3 · Send files &amp; folders</h2>
+      <p class="muted">
+        Uploads go to the folder you are browsing:
+        <strong id="destLabel">— (connect first)</strong>
+      </p>
+
+      <div id="dropzone" class="dropzone" tabindex="0"
+           aria-label="Drop files or folders here to upload">
+        <p class="dz-title">Drag &amp; drop files or folders here</p>
+        <p class="muted">Folder structure is preserved.</p>
+        <div class="row center">
+          <button id="chooseFilesBtn" type="button" class="primary">Choose files…</button>
+          <button id="chooseFolderBtn" type="button">Choose folder…</button>
+        </div>
+        <input id="fileInput" type="file" multiple hidden />
+        <input id="folderInput" type="file" multiple hidden webkitdirectory directory />
+      </div>
+
+      <div class="field">
+        <label for="chunkSelect">Upload chunk size</label>
+        <select id="chunkSelect">
+          <option value="10485760">10 MB</option>
+          <option value="52428800">50 MB</option>
+          <option value="104857600" selected>100 MB</option>
+        </select>
+        <small>Large files are sent in chunks and can resume from the size already on the server.</small>
+      </div>
+
+      <div class="card-head">
+        <h3>Upload queue</h3>
+        <button id="clearDoneBtn" type="button">Clear finished</button>
+      </div>
+      <ul id="queue" class="queue">
+        <li class="muted">Nothing queued yet.</li>
+      </ul>
+    </section>
+  </main>
+
+  <footer class="muted">
+    Talks directly to the FileGate API (<code>/{token}/ls</code>, <code>/tree</code>, <code>/files</code>, <code>/mkdir</code>, <code>/mv</code>).
+    Your token is only stored in this browser if you tick “Remember”.
+  </footer>
+
+  <script src="vendor/jszip.min.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
