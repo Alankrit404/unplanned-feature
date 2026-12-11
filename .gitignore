@@ -1,0 +1,14 @@
+# Build output
+/filegate
+/filegate.exe
+*.test
+
+# Local runtime state (tokens, audit logs, downloaded cloudflared)
+/.filegate/
+*.log
+
+# Editor and OS cruft
+.idea/
+.vscode/
+.DS_Store
+*.swp
