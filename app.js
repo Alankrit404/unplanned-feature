@@ -76,6 +76,12 @@ function indexTreeFolderSizes(node, sizes, counts) {
   return { size: total, count: count };
 }
 
+function normalizeParallel(value) {
+  const n = parseInt(value, 10);
+  if (!Number.isFinite(n)) return 3;
+  return Math.max(1, Math.min(10, n));
+}
+
 function formatSize(bytes) {
   const n = Number(bytes) || 0;
   if (n < 1024) return n + " B";
@@ -100,7 +106,7 @@ function initApp() {
     remember: $("remember"), connectForm: $("connectForm"), connectBtn: $("connectBtn"),
     disconnectBtn: $("disconnectBtn"), connStatus: $("connStatus"), pill: $("connPill"),
     refreshBtn: $("refreshBtn"), newFolderBtn: $("newFolderBtn"), breadcrumbs: $("breadcrumbs"),
-    downloadCurrentBtn: $("downloadCurrentBtn"), folderTotal: $("folderTotal"),
+    downloadCurrentBtn: $("downloadCurrentBtn"), folderTotal: $("folderTotal"), parallelBtn: $("parallelBtn"),
     zipBox: $("zipBox"), zipProgress: $("zipProgress"), zipStatus: $("zipStatus"), zipCancelBtn: $("zipCancelBtn"),
     filter: $("filterInput"), fileRows: $("fileRows"), tree: $("tree"), treeBox: $("treeBox"),
     destLabel: $("destLabel"), dropzone: $("dropzone"),
@@ -113,10 +119,16 @@ function initApp() {
     base: null, server: null, token: null, connected: false,
     currentPath: "", currentEntries: [], treeRoot: null,
     queue: [], uploading: false, nextId: 1,
-    zipping: false, zipController: null,
+    zipping: false, zipController: null, parallelLimit: 3, activeWorkers: 0,
     folderSizes: Object.create(null), folderFileCounts: Object.create(null), folderSizeExact: Object.create(null),
     measuringPath: null, folderSizesPromise: null,
   };
+
+  try { state.parallelLimit = normalizeParallel(localStorage.getItem("filegate.parallel")); } catch (e) { state.parallelLimit = 3; }
+  function parallelLimit() { return normalizeParallel(state.parallelLimit); }
+  function updateParallelBtn() {
+    if (els.parallelBtn) els.parallelBtn.textContent = "⚙ Parallel ×" + parallelLimit();
+  }
 
   function sanitize(text) {
     let t = String(text || "");
@@ -210,6 +222,14 @@ function initApp() {
   }
 
   function chunkSize() { return parseInt(els.chunkSelect.value, 10) || 104857600; }
+  // With 100 MB chunks and several files in parallel, one file's chunk can
+  // occupy the server/uplink for ~25s while the others sit at 0%, which looks
+  // exactly like one-by-one uploading. Cap chunks at 8 MB when parallelism
+  // is on so the files interleave and every progress bar keeps moving.
+  function effectiveChunkSize() {
+    const selected = chunkSize();
+    return parallelLimit() > 1 ? Math.min(selected, 8 * 1024 * 1024) : selected;
+  }
 
   async function readBody(res) {
     const text = await res.text();
@@ -276,6 +296,19 @@ function initApp() {
   els.showToken.addEventListener("change", function () {
     els.token.type = els.showToken.checked ? "text" : "password";
   });
+  if (els.parallelBtn) {
+    els.parallelBtn.addEventListener("click", function () {
+      const answer = prompt("How many files should upload and download in parallel? (1-10)", String(parallelLimit()));
+      if (answer == null) return;
+      if (!/^\d+$/.test(answer.trim())) { setStatus("Enter a whole number between 1 and 10.", "err"); return; }
+      state.parallelLimit = normalizeParallel(answer);
+      try { localStorage.setItem("filegate.parallel", String(state.parallelLimit)); } catch (e) { /* ignore */ }
+      updateParallelBtn();
+      setStatus("Parallel uploads/downloads set to ×" + parallelLimit() + ".", "ok");
+      scheduleUploads();
+    });
+    updateParallelBtn();
+  }
 
   /* ----- browsing ----- */
 
@@ -498,21 +531,39 @@ function initApp() {
       if (!files.length) targetZip.file(".keep", "");
 
       let doneBytes = 0;
-      for (let i = 0; i < files.length; i++) {
-        if (controller && controller.signal.aborted) throw new Error("cancelled");
-        const f = files[i];
-        const pct = total ? Math.round((doneBytes / total) * 50) : Math.round(((i + 1) / files.length) * 50);
-        setZipUI(true, "Zipping " + label + ": " + (i + 1) + "/" + files.length + " — " + f.relPath, pct);
-        const res = await fetch(state.base + "/files/" + encodePath(f.remotePath),
-          controller ? { signal: controller.signal } : undefined);
-        if (!res.ok) {
-          const txt = await res.text();
-          throw new Error(sanitize(txt || ("HTTP " + res.status)) + " (HTTP " + res.status + ")");
+      let nextIndex = 0;
+      let completed = 0;
+      let downloadError = null;
+      const downloadWorker = async function () {
+        while (!downloadError) {
+          if (controller && controller.signal.aborted) { downloadError = new Error("cancelled"); return; }
+          const i = nextIndex++;
+          if (i >= files.length) return;
+          const f = files[i];
+          const pct = total ? Math.round((doneBytes / total) * 50) : Math.round(((completed + 1) / Math.max(1, files.length)) * 50);
+          setZipUI(true, "Zipping " + label + ": " + Math.min(completed + 1, files.length) + "/" + files.length + " — " + f.relPath + " (×" + parallelLimit() + " parallel)", pct);
+          try {
+            const res = await fetch(state.base + "/files/" + encodePath(f.remotePath),
+              controller ? { signal: controller.signal } : undefined);
+            if (!res.ok) {
+              const txt = await res.text();
+              throw new Error(sanitize(txt || ("HTTP " + res.status)) + " (HTTP " + res.status + ")");
+            }
+            const blob = await res.blob();
+            targetZip.file(f.relPath, blob);
+            doneBytes += blob.size || f.size || 0;
+            completed++;
+            const donePct = total ? Math.round((doneBytes / total) * 50) : Math.round((completed / Math.max(1, files.length)) * 50);
+            setZipUI(true, "Zipping " + label + ": " + completed + "/" + files.length + " done (×" + parallelLimit() + " parallel)", donePct);
+          } catch (e) {
+            downloadError = (controller && controller.signal.aborted) ? new Error("cancelled") : e;
+            return;
+          }
         }
-        const blob = await res.blob();
-        targetZip.file(f.relPath, blob);
-        doneBytes += blob.size || f.size || 0;
-      }
+      };
+      const downloadWorkerCount = Math.max(1, Math.min(parallelLimit(), files.length || 1));
+      await Promise.all(Array.from({ length: downloadWorkerCount }, function () { return downloadWorker(); }));
+      if (downloadError) throw downloadError;
 
       setZipUI(true, "Creating " + label + ".zip…", 50);
       const zipBlob = await zip.generateAsync(
@@ -677,7 +728,7 @@ function initApp() {
 
       while (offset < size) {
         if (it.controller.signal.aborted) throw new Error("cancelled");
-        const end = Math.min(offset + chunkSize(), size);
+        const end = Math.min(offset + effectiveChunkSize(), size);
         const chunk = it.file.slice(offset, end);
         const isFirst = offset === 0;
         const url = state.base + "/files/" + encodePath(it.target) + (isFirst ? "?parents=1" : "?op=append");
@@ -716,19 +767,37 @@ function initApp() {
     renderQueue();
   }
 
-  async function processQueue() {
-    if (state.uploading) return;
-    state.uploading = true;
+  function scheduleUploads() {
+    while (state.activeWorkers < parallelLimit() &&
+           state.queue.some(function (it) { return it.status === "queued"; })) {
+      state.uploading = true;
+      state.activeWorkers++;
+      runUploadWorker();
+    }
+  }
+  async function runUploadWorker() {
     try {
-      for (const it of state.queue) {
-        if (it.status !== "queued") continue;
+      while (true) {
+        if (state.activeWorkers > parallelLimit()) break;
+        const it = state.queue.find(function (x) { return x.status === "queued"; });
+        if (!it) break;
+        it.status = "uploading";
+        renderQueue();
         await uploadItem(it);
-        await refresh();   // show the new file as soon as it lands
       }
     } finally {
-      state.uploading = false;
-      renderQueue();
+      state.activeWorkers--;
+      if (state.queue.some(function (x) { return x.status === "queued"; })) {
+        scheduleUploads();
+      } else if (state.activeWorkers === 0) {
+        state.uploading = false;
+        renderQueue();
+        refresh();
+      }
     }
+  }
+  function processQueue() {
+    if (state.queue.some(function (it) { return it.status === "queued"; })) scheduleUploads();
   }
 
   function enqueue(items) {
@@ -864,5 +933,5 @@ if (typeof document !== "undefined") {
   else initApp();
 }
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = { normalizeConnection, encodePath, joinRemote, formatSize, escapeHtml, basenameRemote, sanitizeFileLabel, indexTreeFolderSizes };
+  module.exports = { normalizeConnection, encodePath, joinRemote, formatSize, escapeHtml, basenameRemote, sanitizeFileLabel, indexTreeFolderSizes, normalizeParallel };
 }

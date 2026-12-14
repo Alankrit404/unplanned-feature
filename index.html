@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>FileGate Client — Browse &amp; Send Files</title>
-  <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="styles.css?v=20261215-1" />
 </head>
 <body>
   <header class="topbar">
@@ -12,7 +12,7 @@
       <h1>FileGate Client</h1>
       <p>Browse the remote folder and send files or folders to it.</p>
     </div>
-    <span id="connPill" class="pill pill-off" aria-live="polite">Not connected</span>
+    <span class="row"><span id="connPill" class="pill pill-off" aria-live="polite">Not connected</span><button id="parallelBtn" type="button" title="Change how many files upload and download in parallel">⚙ Parallel ×3</button></span>
   </header>
 
   <!-- ============ 1. Connection: URL + token ============ -->
@@ -116,7 +116,7 @@
           <option value="52428800">50 MB</option>
           <option value="104857600" selected>100 MB</option>
         </select>
-        <small>Large files are sent in chunks and can resume from the size already on the server.</small>
+        <small>Large files are sent in chunks and can resume from the size already on the server. When Parallel is above ×1, chunks are capped at 8 MB so parallel files interleave instead of queueing behind one big chunk.</small>
       </div>
 
       <div class="card-head">
@@ -135,6 +135,6 @@
   </footer>
 
   <script src="vendor/jszip.min.js"></script>
-  <script src="app.js"></script>
+  <script src="app.js?v=20261215-2"></script>
 </body>
 </html>
